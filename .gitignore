@@ -1,0 +1,14 @@
+.pio/
+.vscode/
+__pycache__/
+*.elf
+*.map
+*.bin
+*.bak
+*.local
+.env
+secrets.h
+PixelMagic-backup*.json
+tests/check
+tests/check.exe
+tests/discovery.jsonl

@@ -1,0 +1,3 @@
+#pragma once
+#include "Arduino.h"
+struct Preferences {bool clear(){return true;}bool begin(const char*,bool){return true;}uint8_t getUChar(const char*,uint8_t v){return v;}uint16_t getUShort(const char*,uint16_t v){return v;}uint32_t getUInt(const char*,uint32_t v){return v;}bool getBool(const char*,bool v){return v;}String getString(const char*,const char*v){return v;}size_t putString(const char*,const String&v){return v.length();}size_t putUChar(const char*,uint8_t){return 1;}size_t putUShort(const char*,uint16_t){return 2;}size_t putUInt(const char*,uint32_t){return 4;}size_t putBool(const char*,bool){return 1;}};
