@@ -1,0 +1,101 @@
+name: Publish animation gallery
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/gallery.yml']
+permissions:
+  contents: write
+concurrency:
+  group: pixelmagic-gallery
+  cancel-in-progress: false
+jobs:
+  gallery:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install GIF encoder
+        run: python -m pip install Pillow==11.3.0
+      - name: Render built-in firmware scenes
+        run: |
+          cat > tests/export_gallery.cpp <<'CPP'
+          #include <time.h>
+          #include <sys/time.h>
+          static time_t simulatedTime=1796520000;
+          static time_t fakeTime(time_t* out){if(out)*out=simulatedTime;return simulatedTime;}
+          static int fakeSet(const timeval* tv,const void*){simulatedTime=tv->tv_sec;return 0;}
+          #define time fakeTime
+          #define settimeofday fakeSet
+          #include "../src/main.cpp"
+          #undef time
+          #undef settimeofday
+          int main(){
+            for(unsigned s=0;s<SCENES;s++){
+              for(unsigned t=0;t<10000;t+=80){
+                fill_solid(leds,N,CRGB::Black); scenes[s](t);
+                for(unsigned y=0;y<32;y++)for(unsigned x=0;x<32;x++){
+                  auto p=leds[xy(x,y)]; uint8_t rgb[3]={p.r,p.g,p.b};
+                  if(fwrite(rgb,1,3,stdout)!=3)return 1;
+                }
+              }
+            }
+          }
+          CPP
+          g++ -std=c++17 -Itests/mock tests/export_gallery.cpp -o /tmp/export_gallery
+          /tmp/export_gallery > /tmp/scenes.rgb
+          rm tests/export_gallery.cpp
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image, ImageSequence
+          from zipfile import ZipFile, ZIP_DEFLATED
+          slugs='tree snowman cabin santa presents crystal candle fireworks 2027 reindeer bell ornament candy-cane vdnkh-rocket stocking sputnik polar-bear ruby-star wreath lantern spasskaya-tower train sleigh owl aurora forest frost snow-globe fireplace decorative-clock'.split()
+          names='Ёлка|Снеговик|Домик|Дед Мороз|Подарки|Снежинка|Свеча|Салют|2027|Олень|Колокольчик|Ёлочная игрушка|Леденец|ВДНХ — ракета|Новогодний носок|Спутник|Белый медведь|Рубиновая звезда|Венок|Фонарь|Спасская башня|Поезд|Сани|Сова|Северное сияние|Зимний лес|Морозные узоры|Снежный шар|Камин|Декоративные часы'.split('|')
+          raw=Path('/tmp/scenes.rgb').read_bytes()
+          stride=32*32*3
+          assert len(raw)==30*125*stride
+          Path('animations').mkdir(exist_ok=True)
+          paths=[]
+          for i,slug in enumerate(slugs):
+              data=raw[i*125*stride:(i+1)*125*stride]
+              palette=Image.frombytes('RGB',(32,125*32),data).quantize(colors=256,method=Image.Quantize.MEDIANCUT,dither=Image.Dither.NONE)
+              frames=[Image.frombytes('RGB',(32,32),data[j*stride:(j+1)*stride]).quantize(palette=palette,dither=Image.Dither.NONE).resize((160,160),Image.Resampling.NEAREST) for j in range(125)]
+              path=Path('animations')/f'{i+1:02d}-{slug}.gif'
+              frames[0].save(path,save_all=True,append_images=frames[1:],duration=80,loop=0,optimize=True,disposal=1)
+              with Image.open(path) as g:
+                  assert g.n_frames>1 and g.size==(160,160) and g.info['loop']==0
+                  assert sum(f.info.get('duration',0) for f in ImageSequence.Iterator(g))==10000
+              paths.append(path)
+          def row(ids):
+              return '| '+' | '.join(f'{i+1:02d}. {names[i]}' for i in ids)+' |\n| '+' | '.join('---' for i in ids)+' |\n| '+' | '.join(f'![{names[i]}]({paths[i].as_posix()})' for i in ids)+' |\n'
+          intro='# Галерея анимаций PixelMagic S3 v0.9.5\n\n30 встроенных сцен, 10 секунд, 12,5 FPS, исходные кадры 32×32 увеличены до 160×160 без сглаживания. Зациклено, переход между повторами не обязательно бесшовный.\n\nКадры получены из функций прошивки в C++ host-модели. Это цифровой предпросмотр, не видеозапись физической матрицы; яркость и цвета могут отличаться.\n\n'
+          Path('GALLERY.md').write_text(intro+'\n'.join(row(list(range(i,i+3))) for i in range(0,30,3)),encoding='utf-8')
+          p=Path('README.md')
+          readme=p.read_text(encoding='utf-8')
+          fragment='## Анимации Soviet New Year\n\n'+row([13,15,17,20])+'\n[Все 30 анимаций — GIF-галерея](GALLERY.md)\n\nЦифровой предпросмотр из графического движка (host-модель).'
+          if 'animations/14-vdnkh-rocket.gif' not in readme:
+              assert '![Новые сцены](ussr-preview.png)' in readme
+              p.write_text(readme.replace('![Новые сцены](ussr-preview.png)',fragment,1),encoding='utf-8')
+          with ZipFile('/tmp/PixelMagic_S3_v0.9.5_GIFs.zip','w',ZIP_DEFLATED) as z:
+              for f in paths+[Path('GALLERY.md')]: z.write(f,f.as_posix())
+          PY
+      - name: Publish gallery to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- animations GALLERY.md README.md
+          if ! git diff --cached --quiet; then
+            git commit -m "Add 30 animated GIF previews"
+            git push origin main
+          fi
+      - name: Attach GIF archive to v0.9.5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view v0.9.5 --json assets --jq '.assets[].name' | grep -Fxq PixelMagic_S3_v0.9.5_GIFs.zip; then
+            gh release upload v0.9.5 /tmp/PixelMagic_S3_v0.9.5_GIFs.zip
+          fi
